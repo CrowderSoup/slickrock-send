@@ -1,0 +1,1160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#1e1522" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Slickrock Send" />
+  <meta name="description" content="Third-person downhill mountain biking endless runner across golden-hour Moab slickrock. Collect electrolytes, stomp tricks, and outrun the patrol drone." />
+  <meta property="og:title" content="Slickrock Send" />
+  <meta property="og:description" content="Carve Moab slickrock, charge electrolytes, stomp tricks, and outrun the patrol drone." />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./icon-192.png" type="image/png" sizes="192x192" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" sizes="180x180" />
+  <title>Slickrock Send</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.module.js",
+        "three/addons/": "./vendor/three/addons/"
+      }
+    }
+  </script>
+  <style>
+    :root {
+      --bg: #181118;
+      --plate: rgba(24, 30, 44, 0.78);
+      --plate-border: rgba(164, 198, 232, 0.28);
+      --cyan: #4ef2ff;
+      --cyan-deep: #00b8f0;
+      --cyan-glow: rgba(78, 242, 255, 0.65);
+      --red: #ff3838;
+      --red-dark: rgba(155, 22, 26, 0.88);
+      --amber: #ffae42;
+      --gold: #ffe066;
+      --text: #f9f6f0;
+      --muted: rgba(235, 241, 250, 0.72);
+      --sat: env(safe-area-inset-top, 0px);
+      --sab: env(safe-area-inset-bottom, 0px);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "DIN Condensed", "Barlow Condensed", "Rajdhani", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      touch-action: none;
+    }
+
+    #game-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* Subtle tactical viewfinder brackets matching ref mockups */
+    .vf-corner {
+      position: fixed;
+      width: 18px;
+      height: 18px;
+      pointer-events: none;
+      z-index: 6;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+    }
+    body.playing .vf-corner { opacity: 0.42; }
+    .vf-tl { top: calc(10px + var(--sat)); left: 10px; border-top: 1.5px solid #fff; border-left: 1.5px solid #fff; }
+    .vf-tr { top: calc(10px + var(--sat)); right: 10px; border-top: 1.5px solid #fff; border-right: 1.5px solid #fff; }
+    .vf-bl { bottom: calc(10px + var(--sab)); left: 10px; border-bottom: 1.5px solid #fff; border-left: 1.5px solid #fff; }
+    .vf-br { bottom: calc(10px + var(--sab)); right: 10px; border-bottom: 1.5px solid #fff; border-right: 1.5px solid #fff; }
+
+    /* Screen-edge danger & boost vignettes */
+    #danger-vignette, #boost-vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 4;
+      opacity: 0;
+      transition: opacity 0.14s ease;
+    }
+    #danger-vignette {
+      box-shadow: inset 0 0 68px 26px rgba(255, 36, 24, 0.85), inset 0 0 18px 4px rgba(255, 62, 42, 0.9);
+      animation: pulse-danger 0.55s ease-in-out infinite alternate;
+    }
+    #boost-vignette {
+      box-shadow: inset 0 0 70px 18px rgba(78, 242, 255, 0.42);
+    }
+    @keyframes pulse-danger {
+      from { filter: brightness(0.92); }
+      to { filter: brightness(1.18); }
+    }
+
+    /* ============================================================
+       TACTICAL IN-GAME HUD (Matches ref/cruising & ref/overdrive)
+       ============================================================ */
+    #hud {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 10;
+      padding: calc(12px + var(--sat)) 10px 0;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(-10px);
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+    #hud.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .hud-grid {
+      display: grid;
+      grid-template-columns: 98px 1fr 94px;
+      gap: 6px;
+      align-items: start;
+      max-width: 520px;
+      margin: 0 auto;
+    }
+
+    .hud-col-left {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .hud-col-center {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+    .hud-col-right {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+    }
+
+    .hud-plate {
+      background: linear-gradient(180deg, rgba(30, 38, 56, 0.84), rgba(16, 21, 34, 0.88));
+      border: 1px solid var(--plate-border);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.38);
+      padding: 6px 10px;
+      position: relative;
+    }
+    .plate-left {
+      clip-path: polygon(0 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+      padding-right: 14px;
+      border-left: 2px solid rgba(255, 224, 180, 0.5);
+    }
+    .plate-center {
+      width: 100%;
+      clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+      padding: 6px 12px 8px;
+      border-top: 1px solid rgba(78, 242, 255, 0.35);
+    }
+    .plate-center.overdrive {
+      border-color: rgba(78, 242, 255, 0.85);
+      box-shadow: 0 0 18px rgba(78, 242, 255, 0.45), inset 0 0 12px rgba(78, 242, 255, 0.18);
+    }
+    .plate-right {
+      width: 100%;
+      clip-path: polygon(10px 0, 100% 0, 100% 100%, 0 100%);
+      padding: 8px 10px 8px 14px;
+      display: flex;
+      align-items: baseline;
+      justify-content: flex-end;
+      gap: 3px;
+      border-right: 2px solid rgba(255, 224, 180, 0.5);
+    }
+
+    .hud-label {
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--muted);
+      line-height: 1.1;
+    }
+    .hud-value {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      color: #ffffff;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+    }
+    .plate-right .hud-value {
+      font-size: 27px;
+      line-height: 1;
+    }
+    .plate-right .unit {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+    }
+
+    /* Overcharge / Overdrive 3-segment bar */
+    .overcharge-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 4px;
+      margin-bottom: 4px;
+      white-space: nowrap;
+    }
+    .overcharge-title {
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #88f0ff;
+    }
+    .tier-label {
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #eaf6ff;
+      white-space: nowrap;
+    }
+    .charge-segments {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      height: 18px;
+    }
+    .seg {
+      position: relative;
+      background: rgba(10, 16, 28, 0.78);
+      border: 1px solid rgba(110, 218, 255, 0.35);
+      border-radius: 3px;
+      overflow: hidden;
+      transform: skewX(-12deg);
+    }
+    .seg-fill {
+      position: absolute;
+      inset: 0;
+      width: 0%;
+      background: linear-gradient(90deg, #10a4e8, #5ef4ff 75%, #d6ffff);
+      box-shadow: 0 0 10px var(--cyan-glow);
+      transition: width 0.09s linear;
+    }
+    .seg.full {
+      border-color: #a6fbff;
+      box-shadow: 0 0 10px rgba(78, 242, 255, 0.75);
+    }
+    .seg-flask {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      color: rgba(14, 34, 52, 0.82);
+      font-weight: 900;
+      transform: skewX(12deg);
+      pointer-events: none;
+      opacity: 0.35;
+      transition: opacity 0.15s ease;
+    }
+    .seg.has-charge .seg-flask { opacity: 0.92; }
+    .seg-shield-tick {
+      position: absolute;
+      left: 50%;
+      top: 0;
+      bottom: 0;
+      width: 1.5px;
+      background: rgba(255, 255, 255, 0.55);
+      pointer-events: none;
+      z-index: 2;
+    }
+    .shield-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 1px 6px;
+      border-radius: 3px;
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: rgba(180, 210, 230, 0.45);
+      background: rgba(12, 18, 30, 0.55);
+      border: 1px solid rgba(110, 218, 255, 0.18);
+      transition: all 0.18s ease;
+    }
+    .shield-pill.ready {
+      color: #a8fcff;
+      background: rgba(14, 96, 130, 0.65);
+      border-color: rgba(78, 242, 255, 0.85);
+      box-shadow: 0 0 8px rgba(78, 242, 255, 0.55);
+    }
+
+    /* Chaser Warning Pill (fades cleanly off-screen when drone is shaken!) */
+    .chaser-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 12px;
+      border-radius: 5px;
+      background: linear-gradient(180deg, rgba(168, 28, 30, 0.92), rgba(110, 14, 18, 0.94));
+      border: 1px solid rgba(255, 108, 102, 0.65);
+      box-shadow: 0 0 14px rgba(255, 42, 36, 0.45);
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #ffe8e6;
+      font-variant-numeric: tabular-nums;
+      transition: opacity 0.35s ease, transform 0.25s ease, box-shadow 0.15s ease;
+    }
+    .chaser-pill.hidden-safe {
+      opacity: 0;
+      transform: translateY(-6px) scale(0.94);
+    }
+    .flow-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 9px;
+      border-radius: 4px;
+      background: linear-gradient(180deg, rgba(255, 178, 46, 0.92), rgba(196, 92, 16, 0.92));
+      border: 1px solid rgba(255, 234, 158, 0.85);
+      box-shadow: 0 0 12px rgba(255, 174, 52, 0.55);
+      font-size: 11px;
+      font-weight: 900;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #fff9e6;
+      opacity: 0;
+      transform: translateY(-4px) scale(0.92);
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+    .flow-pill.active {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+    .chaser-pill.critical {
+      background: linear-gradient(180deg, rgba(225, 32, 32, 0.96), rgba(148, 12, 16, 0.96));
+      box-shadow: 0 0 22px rgba(255, 36, 36, 0.85);
+      animation: chaser-pulse 0.45s ease-in-out infinite alternate;
+    }
+    @keyframes chaser-pulse {
+      from { transform: scale(1); }
+      to { transform: scale(1.06); }
+    }
+
+    .hud-actions {
+      display: flex;
+      gap: 6px;
+      pointer-events: auto;
+    }
+    .icon-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      background: rgba(24, 30, 44, 0.72);
+      backdrop-filter: blur(8px);
+      color: #fff;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .icon-btn:active { transform: scale(0.92); }
+
+    /* Trick Popups (Matches gold TAIL WHIP +750 in ref/overdrive-trick.jpg) */
+    #trick-feed {
+      position: fixed;
+      top: calc(118px + var(--sat));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 12;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      pointer-events: none;
+    }
+    .toast {
+      font-size: 28px;
+      font-weight: 900;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      font-style: italic;
+      text-align: center;
+      line-height: 1.02;
+      white-space: pre-line;
+      animation: toast-pop 1.05s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    .toast.trick, .toast.stomp {
+      background: linear-gradient(180deg, #fff8c4 0%, #ffd24c 52%, #e68a19 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      filter: drop-shadow(0 3px 0 rgba(70, 28, 6, 0.92)) drop-shadow(0 0 14px rgba(255, 194, 52, 0.65));
+    }
+    .toast.cyan {
+      font-size: 22px;
+      color: #9bf7ff;
+      text-shadow: 0 2px 0 rgba(8, 36, 56, 0.9), 0 0 16px rgba(78, 242, 255, 0.85);
+    }
+    .toast.warn {
+      font-size: 18px;
+      color: #ff9c8a;
+      text-shadow: 0 2px 0 rgba(70, 10, 10, 0.9);
+    }
+    @keyframes toast-pop {
+      0% { opacity: 0; transform: translateY(14px) scale(0.72); }
+      18% { opacity: 1; transform: translateY(0) scale(1.06); }
+      72% { opacity: 1; transform: translateY(-6px) scale(1); }
+      100% { opacity: 0; transform: translateY(-22px) scale(0.95); }
+    }
+
+    /* ============================================================
+       TACTICAL ON-SCREEN CONTROLS (Bottom-Left Joystick + Bottom-Right Jump/Tricks)
+       ============================================================ */
+    #touch-controls {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 14;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      padding: 0 18px calc(22px + var(--sab));
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+    }
+    body.playing #touch-controls { opacity: 1; }
+
+    /* Bottom-Left 2D Steering + Push-Up Sprint Joystick */
+    #joy-zone {
+      position: relative;
+      width: 132px;
+      height: 126px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: auto;
+      touch-action: none;
+    }
+    .joy-base {
+      position: relative;
+      width: 112px;
+      height: 112px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 50% 50%, rgba(28, 36, 54, 0.72), rgba(12, 16, 26, 0.84));
+      border: 1.5px solid rgba(164, 198, 232, 0.34);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42), inset 0 0 16px rgba(78, 242, 255, 0.08);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+    .joy-base.active {
+      border-color: rgba(78, 242, 255, 0.72);
+      box-shadow: 0 6px 22px rgba(0, 0, 0, 0.45), 0 0 16px rgba(78, 242, 255, 0.25);
+    }
+    .joy-base.sprinting {
+      border-color: rgba(255, 206, 72, 0.92);
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.48), 0 0 22px rgba(255, 186, 52, 0.45);
+    }
+    .joy-arrow {
+      position: absolute;
+      font-size: 12px;
+      font-weight: 900;
+      color: rgba(210, 235, 255, 0.42);
+      pointer-events: none;
+    }
+    .joy-arrow.left { left: 10px; top: 50%; transform: translateY(-50%); }
+    .joy-arrow.right { right: 10px; top: 50%; transform: translateY(-50%); }
+    .joy-arrow.up {
+      top: 7px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 11px;
+      color: rgba(255, 212, 108, 0.68);
+      letter-spacing: 0.04em;
+    }
+    .joy-base.sprinting .joy-arrow.up {
+      color: #ffe88a;
+      text-shadow: 0 0 8px rgba(255, 196, 56, 0.85);
+    }
+    #joy-knob {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 46px;
+      height: 46px;
+      margin-left: -23px;
+      margin-top: -23px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, #72f6ff, #1ca6d8 62%, #0c4f78 100%);
+      border: 2px solid rgba(225, 252, 255, 0.9);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55), 0 0 14px rgba(78, 242, 255, 0.45);
+      pointer-events: none;
+      transform: translate3d(0, 0, 0);
+      will-change: transform;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+    .joy-base.sprinting #joy-knob {
+      background: radial-gradient(circle at 35% 30%, #fff0a6, #ff9f2e 62%, #b8420c 100%);
+      border-color: #fff6d0;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55), 0 0 18px rgba(255, 178, 52, 0.72);
+    }
+
+    /* Bottom-Right Context Action Pad (JUMP on ground -> 3 TRICK buttons in air!) */
+    #action-zone {
+      position: relative;
+      width: 152px;
+      height: 122px;
+      pointer-events: none;
+    }
+    .action-btn {
+      position: absolute;
+      border-radius: 14px;
+      font-family: inherit;
+      font-weight: 900;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #fff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      cursor: pointer;
+      touch-action: none;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      transition: opacity 0.14s ease, transform 0.12s ease;
+    }
+    .action-btn:active, .action-btn.pressed {
+      transform: scale(0.92);
+    }
+
+    /* Grounded JUMP button */
+    #btn-jump {
+      right: 4px;
+      bottom: 8px;
+      width: 82px;
+      height: 82px;
+      border-radius: 50%;
+      background: linear-gradient(180deg, rgba(255, 162, 54, 0.88), rgba(196, 74, 18, 0.92));
+      border: 2px solid rgba(255, 224, 152, 0.9);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45), 0 0 18px rgba(255, 148, 42, 0.42);
+      font-size: 13px;
+      pointer-events: auto;
+    }
+    #action-zone.airborne #btn-jump {
+      opacity: 0;
+      transform: scale(0.75);
+      pointer-events: none;
+    }
+
+    /* Airborne 3-Button Trick Fan */
+    .trick-btn {
+      width: 72px;
+      height: 46px;
+      font-size: 10px;
+      background: linear-gradient(180deg, rgba(24, 34, 54, 0.88), rgba(12, 18, 32, 0.92));
+      border: 1.5px solid rgba(78, 242, 255, 0.72);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.48), 0 0 12px rgba(78, 242, 255, 0.32);
+      color: #c8fbff;
+      opacity: 0;
+      transform: scale(0.8);
+      pointer-events: none;
+    }
+    #action-zone.airborne .trick-btn {
+      opacity: 1;
+      transform: scale(1);
+      pointer-events: auto;
+    }
+    #btn-trick-backflip {
+      top: 4px;
+      right: 36px;
+      width: 82px;
+      border-color: rgba(255, 210, 88, 0.88);
+      color: #fff2be;
+      background: linear-gradient(180deg, rgba(72, 42, 14, 0.88), rgba(40, 20, 8, 0.92));
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.48), 0 0 14px rgba(255, 196, 56, 0.38);
+    }
+    #btn-trick-whip {
+      bottom: 10px;
+      left: 0;
+    }
+    #btn-trick-tabletop {
+      bottom: 10px;
+      right: 0;
+    }
+
+    #air-hint {
+      position: fixed;
+      bottom: calc(28px + var(--sab));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 11;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(16, 22, 34, 0.72);
+      border: 1px solid rgba(78, 242, 255, 0.4);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #bff8ff;
+      white-space: nowrap;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.16s ease;
+    }
+    #air-hint.show { opacity: 0; } /* Replaced by dedicated on-screen Trick Fan! */
+
+    /* Debug telemetry pill (?debug) — never overlaps title bottom bar or HUD */
+    #debug-hud {
+      position: fixed;
+      top: calc(8px + var(--sat));
+      left: 10px;
+      z-index: 30;
+      padding: 4px 8px;
+      border-radius: 5px;
+      background: rgba(10, 14, 22, 0.84);
+      border: 1px solid rgba(78, 242, 255, 0.45);
+      color: #8df5ff;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10px;
+      line-height: 1.35;
+      pointer-events: none;
+      display: none;
+    }
+    body.playing #debug-hud {
+      top: calc(108px + var(--sat));
+      left: 10px;
+      bottom: auto;
+    }
+    #debug-hud.show { display: block; }
+
+    /* ============================================================
+       TITLE SCREEN OVERLAY (Matches ref/title.jpg — open canyon view!)
+       ============================================================ */
+    #overlay-title {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      align-items: center;
+      padding: calc(44px + var(--sat)) 20px calc(18px + var(--sab));
+      background: linear-gradient(180deg,
+        rgba(18, 22, 38, 0.42) 0%,
+        rgba(18, 22, 38, 0.04) 36%,
+        rgba(18, 12, 14, 0.06) 68%,
+        rgba(18, 10, 10, 0.56) 100%);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.3s ease;
+    }
+    #overlay-title.visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .title-top {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 12px;
+    }
+
+    .logo-lockup {
+      margin: 0;
+      font-size: clamp(46px, 12vw, 66px);
+      font-weight: 900;
+      font-style: italic;
+      line-height: 0.9;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      background: linear-gradient(180deg, #fff1cc 0%, #f5a65b 48%, #c65322 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      filter: drop-shadow(0 4px 0 #3f150a) drop-shadow(0 8px 18px rgba(0, 0, 0, 0.65));
+    }
+
+    .best-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 16px;
+      border-radius: 8px;
+      background: rgba(20, 28, 44, 0.78);
+      border: 1px solid rgba(112, 222, 255, 0.42);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4), inset 0 0 12px rgba(78, 242, 255, 0.14);
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: #a8f0ff;
+    }
+    .best-badge strong {
+      color: #ffffff;
+      font-size: 14px;
+    }
+
+    .title-bottom {
+      width: 100%;
+      max-width: 440px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .btn-dropin {
+      width: min(260px, 76vw);
+      padding: 15px 28px;
+      border: 2px solid #ffd58a;
+      clip-path: polygon(14px 0, 100% 0, calc(100% - 14px) 100%, 0 100%);
+      background: linear-gradient(180deg, #ff9933 0%, #d45512 58%, #9c3108 100%);
+      color: #fffaf0;
+      font-family: inherit;
+      font-size: 24px;
+      font-weight: 900;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      box-shadow: 0 8px 28px rgba(236, 98, 24, 0.55), inset 0 1px 0 rgba(255, 240, 200, 0.65);
+      transition: transform 0.12s ease, filter 0.12s ease;
+    }
+    .btn-dropin:active { transform: scale(0.96); filter: brightness(1.1); }
+
+    .title-footer-row {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      padding: 0 4px;
+    }
+    .corner-action {
+      background: none;
+      border: none;
+      color: rgba(255, 245, 234, 0.9);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      cursor: pointer;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8);
+    }
+    .corner-action .ico {
+      font-size: 22px;
+      line-height: 1;
+    }
+    .pwa-ver {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: rgba(255, 240, 224, 0.62);
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
+    }
+
+    /* ============================================================
+       MODAL OVERLAYS (Pause, Game Over, Bikes/Settings Drawer)
+       ============================================================ */
+    .overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 22;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(12, 14, 22, 0.64);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.24s ease;
+    }
+    .overlay.visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .panel {
+      width: min(360px, 92vw);
+      padding: 22px 20px;
+      border-radius: 14px;
+      background: linear-gradient(180deg, rgba(28, 34, 50, 0.92), rgba(16, 20, 32, 0.96));
+      border: 1px solid rgba(160, 200, 240, 0.26);
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
+      text-align: center;
+    }
+    .eyebrow {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--amber);
+      margin-bottom: 4px;
+    }
+    .panel h1 {
+      margin: 0 0 8px;
+      font-size: 32px;
+      font-weight: 900;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    .subtitle {
+      margin: 0 0 16px;
+      font-size: 13px;
+      line-height: 1.4;
+      color: var(--muted);
+    }
+
+    .cause-badge {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      background: rgba(255, 59, 59, 0.2);
+      border: 1px solid rgba(255, 59, 59, 0.45);
+      color: #ff9c9c;
+    }
+    .new-best {
+      color: #7dffb3;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-top: 8px;
+      display: none;
+    }
+    .new-best.show { display: block; }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin: 16px 0;
+    }
+    .stat-box {
+      padding: 10px;
+      border-radius: 8px;
+      background: rgba(10, 14, 24, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .btn-primary {
+      width: 100%;
+      padding: 13px 18px;
+      border: 1px solid #ffd58a;
+      border-radius: 8px;
+      background: linear-gradient(180deg, #ff9933, #c94b10);
+      color: #fff;
+      font-family: inherit;
+      font-size: 18px;
+      font-weight: 900;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      cursor: pointer;
+    }
+    .btn-secondary {
+      width: 100%;
+      margin-top: 10px;
+      padding: 11px 18px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(255, 255, 255, 0.08);
+      color: #fff;
+      font-family: inherit;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      cursor: pointer;
+    }
+
+    .btn-install-pill {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 8px 18px;
+      border-radius: 999px;
+      border: 1px solid rgba(78, 242, 255, 0.72);
+      background: linear-gradient(180deg, rgba(16, 46, 68, 0.88), rgba(10, 24, 38, 0.92));
+      color: #c2fbff;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.42), 0 0 14px rgba(78, 242, 255, 0.28);
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+    .btn-install-pill.show { display: inline-flex; }
+    .btn-install-pill:active { transform: scale(0.95); }
+    .install-tip {
+      display: none;
+      max-width: 290px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: rgba(14, 22, 36, 0.92);
+      border: 1px solid rgba(78, 242, 255, 0.45);
+      color: #d4f8ff;
+      font-size: 12px;
+      line-height: 1.35;
+      text-align: center;
+    }
+    .install-tip.show { display: block; }
+
+    .swatch-row {
+      display: flex;
+      justify-content: center;
+      gap: 10px;
+      margin: 14px 0 18px;
+    }
+    .swatch {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.35);
+      cursor: pointer;
+    }
+    .swatch.active {
+      border-color: #4ef2ff;
+      box-shadow: 0 0 12px rgba(78, 242, 255, 0.75);
+      transform: scale(1.1);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+  <div id="danger-vignette"></div>
+  <div id="boost-vignette"></div>
+
+  <div class="vf-corner vf-tl"></div>
+  <div class="vf-corner vf-tr"></div>
+  <div class="vf-corner vf-bl"></div>
+  <div class="vf-corner vf-br"></div>
+
+  <!-- Live Tactical HUD -->
+  <div id="hud">
+    <div class="hud-grid">
+      <div class="hud-col-left">
+        <div class="hud-plate plate-left">
+          <div class="hud-label">Score:</div>
+          <div class="hud-value" id="hud-score">0</div>
+        </div>
+        <div class="hud-plate plate-left">
+          <div class="hud-label">Distance:</div>
+          <div class="hud-value" id="hud-dist">0m</div>
+        </div>
+        <div class="flow-pill" id="hud-flow">FLOW x2</div>
+      </div>
+
+      <div class="hud-col-center">
+        <div class="hud-plate plate-center" id="overcharge-plate">
+          <div class="overcharge-head">
+            <span class="overcharge-title" id="overcharge-title">Overcharge</span>
+            <span class="shield-pill" id="hud-shield">SHIELD</span>
+            <span class="tier-label" id="hud-tier">Tier 0</span>
+          </div>
+          <div class="charge-segments">
+            <div class="seg" id="seg-1"><div class="seg-fill" id="seg-fill-1"></div><span class="seg-flask"><svg width="11" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6l-5.5 9.5A2 2 0 0 0 6.2 21h11.6a2 2 0 0 0 1.7-2.5L14 9V3"/><path d="M7.5 15h9"/></svg></span></div>
+            <div class="seg" id="seg-2"><div class="seg-fill" id="seg-fill-2"></div><span class="seg-flask"><svg width="11" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6l-5.5 9.5A2 2 0 0 0 6.2 21h11.6a2 2 0 0 0 1.7-2.5L14 9V3"/><path d="M7.5 15h9"/></svg></span></div>
+            <div class="seg" id="seg-3"><div class="seg-fill" id="seg-fill-3"></div><span class="seg-flask"><svg width="11" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6l-5.5 9.5A2 2 0 0 0 6.2 21h11.6a2 2 0 0 0 1.7-2.5L14 9V3"/><path d="M7.5 15h9"/></svg></span></div>
+          </div>
+        </div>
+        <div class="chaser-pill" id="hud-chaser">
+          <span>⚠</span>
+          <span id="hud-chaser-text">CHASER: 11m</span>
+        </div>
+      </div>
+
+      <div class="hud-col-right">
+        <div class="hud-plate plate-right">
+          <span class="hud-value" id="hud-speed">0</span>
+          <span class="unit">km/h</span>
+        </div>
+        <div class="hud-actions">
+          <button class="icon-btn" id="btn-mute" aria-label="Toggle sound"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg></button>
+          <button class="icon-btn" id="btn-pause" aria-label="Pause"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="4" width="5" height="16" rx="1"/><rect x="14" y="4" width="5" height="16" rx="1"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="trick-feed"></div>
+  <div id="air-hint"></div>
+  <div id="debug-hud"></div>
+
+  <!-- On-Screen Tactical Controls: Bottom-Left Steering Joystick + Bottom-Right Jump / Trick Fan -->
+  <div id="touch-controls">
+    <div id="joy-zone" aria-label="Steering and sprint joystick">
+      <div class="joy-base" id="joy-base">
+        <span class="joy-arrow up">⚡</span>
+        <span class="joy-arrow left">◀</span>
+        <span class="joy-arrow right">▶</span>
+        <div id="joy-knob"></div>
+      </div>
+    </div>
+    <div id="action-zone">
+      <button class="action-btn" id="btn-jump" aria-label="Jump">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg>
+        <span>Jump</span>
+      </button>
+      <button class="action-btn trick-btn" id="btn-trick-backflip" aria-label="Backflip">↻ Backflip</button>
+      <button class="action-btn trick-btn" id="btn-trick-whip" aria-label="Tail Whip">⇄ Whip</button>
+      <button class="action-btn trick-btn" id="btn-trick-tabletop" aria-label="Tabletop">⤢ Table</button>
+    </div>
+  </div>
+
+  <!-- Title Screen Overlay (matches ref/title.jpg) -->
+  <div class="visible" id="overlay-title">
+    <div class="title-top">
+      <h1 class="logo-lockup">SLICKROCK<br>SEND</h1>
+      <div class="best-badge">
+        <span>🏆 PERSONAL BEST:</span>
+        <strong id="best-dist-title">0 m</strong>
+        <span style="opacity:0.45">·</span>
+        <strong id="best-score-title">0</strong>
+      </div>
+    </div>
+
+    <div class="title-bottom">
+      <button class="btn-dropin" id="btn-start">DROP IN <span>▶</span></button>
+      <button class="btn-install-pill" id="btn-install">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>Install App</span>
+      </button>
+      <div class="install-tip" id="install-tip">Tap your browser's <strong>Share</strong> button, then <strong>Add to Home Screen</strong>.</div>
+      <div class="title-footer-row">
+        <button class="corner-action" id="btn-bikes"><span class="ico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-3 11.5V14l-3-3 4-3 2 3h2"/></svg></span><span>Bikes</span></button>
+        <div class="pwa-ver">v1.0 • PWA</div>
+        <button class="corner-action" id="btn-settings"><span class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span><span>Settings</span></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bikes / Paint Overlay -->
+  <div class="overlay" id="overlay-bikes">
+    <div class="panel">
+      <div class="eyebrow">Garage</div>
+      <h1>Bike Finish</h1>
+      <p class="subtitle">Pick your frame finish for the Moab descent.</p>
+      <div class="swatch-row" id="bike-swatches">
+        <button class="swatch active" data-color="#292427" style="background:#292427" aria-label="Stealth Carbon"></button>
+        <button class="swatch" data-color="#c94b24" style="background:#c94b24" aria-label="Moab Copper"></button>
+        <button class="swatch" data-color="#1f7a8c" style="background:#1f7a8c" aria-label="Canyon Teal"></button>
+        <button class="swatch" data-color="#d4a024" style="background:#d4a024" aria-label="Kashima Gold"></button>
+      </div>
+      <button class="btn-primary" id="btn-bikes-close">Done</button>
+    </div>
+  </div>
+
+  <!-- Settings Overlay -->
+  <div class="overlay" id="overlay-settings">
+    <div class="panel">
+      <div class="eyebrow">Controls &amp; Audio</div>
+      <h1>Settings</h1>
+      <p class="subtitle">Left thumbstick: Left/Right to carve, Push UP (⚡) to pedal sprint · Right button: Jump &amp; mid-air tricks · Keyboard: ←/→ carve, W/↑ sprint, Space jump &amp; backflip, Q/↓ tricks.</p>
+      <button class="btn-secondary" id="btn-settings-mute">Sound: ON</button>
+      <button class="btn-secondary" id="btn-settings-debug">Debug HUD: OFF</button>
+      <button class="btn-secondary" id="btn-settings-install" style="display:none;border-color:rgba(78,242,255,0.65);color:#aef8ff;">⬇ Install App</button>
+      <button class="btn-primary" style="margin-top:14px" id="btn-settings-close">Done</button>
+    </div>
+  </div>
+
+  <!-- Pause Overlay -->
+  <div class="overlay" id="overlay-pause">
+    <div class="panel">
+      <div class="eyebrow">Trail Paused</div>
+      <h1>Catch Your Breath</h1>
+      <p class="subtitle">The patrol drone is holding position.</p>
+      <button class="btn-primary" id="btn-resume">Resume Ride</button>
+      <button class="btn-secondary" id="btn-restart-pause">Restart Run</button>
+      <button class="btn-secondary" id="btn-menu-pause">Main Menu</button>
+    </div>
+  </div>
+
+  <!-- Game Over Overlay -->
+  <div class="overlay" id="overlay-gameover">
+    <div class="panel">
+      <div class="eyebrow">Run Ended</div>
+      <h1 id="go-title">Wiped Out</h1>
+      <div class="cause-badge" id="go-cause">Bouldered</div>
+      <div class="new-best" id="go-new-best">★ New Personal Best ★</div>
+
+      <div class="stats-grid">
+        <div class="stat-box">
+          <div class="hud-label">Score</div>
+          <div class="hud-value" id="go-score">0</div>
+        </div>
+        <div class="stat-box">
+          <div class="hud-label">Distance</div>
+          <div class="hud-value" id="go-dist">0m</div>
+        </div>
+        <div class="stat-box">
+          <div class="hud-label">Electrolytes</div>
+          <div class="hud-value" id="go-pods">0</div>
+        </div>
+        <div class="stat-box">
+          <div class="hud-label">Tricks Stomped</div>
+          <div class="hud-value" id="go-tricks">0</div>
+        </div>
+      </div>
+
+      <button class="btn-primary" id="btn-retry">Ride Again</button>
+      <button class="btn-secondary" id="btn-menu-gameover">Main Menu</button>
+    </div>
+  </div>
+
+  <script type="module" src="./game.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>
